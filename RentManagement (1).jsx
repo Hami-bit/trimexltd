@@ -72,6 +72,77 @@ function Toast({ toasts, dismiss }) {
 
 // ─── MAIN APP ─────────────────────────────────────────────────────────────────
 export default function RentManagement() {
+  const [token, setToken] = useState(localStorage.getItem('trimex_token') || null);
+  const [adminUser, setAdminUser] = useState(null);
+
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
+  const doRefresh = async () => {
+    const rt = localStorage.getItem('trimex_refresh');
+    if (!rt) return false;
+    try {
+      const res = await fetch('/backend/api/refresh.php', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ refresh_token: rt }) });
+      const j = await res.json();
+      if (j.ok && j.access_token) {
+        localStorage.setItem('trimex_token', j.access_token);
+        setToken(j.access_token);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  };
+
+  useEffect(() => {
+    if (!token) { setAdminUser(null); return; }
+    // verify token; if invalid, try refresh
+    fetch('/backend/api/verify.php', { headers: { 'Authorization': `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(async j => {
+        if (j.ok) setAdminUser(j.user);
+        else {
+          const ok = await doRefresh();
+          if (!ok) { setAdminUser(null); setToken(null); localStorage.removeItem('trimex_token'); localStorage.removeItem('trimex_refresh'); }
+        }
+      }).catch(async () => {
+        const ok = await doRefresh();
+        if (!ok) { setAdminUser(null); setToken(null); localStorage.removeItem('trimex_token'); localStorage.removeItem('trimex_refresh'); }
+      });
+  }, [token]);
+
+  const doLogin = async (username, password) => {
+    setLoginLoading(true); setLoginError('');
+    try {
+      const fd = new FormData(); fd.append('username', username); fd.append('password', password);
+      const res = await fetch('/backend/api/login.php', { method: 'POST', body: fd });
+      const j = await res.json();
+      if (j.success && j.access_token) {
+        localStorage.setItem('trimex_token', j.access_token);
+        if (j.refresh_token) localStorage.setItem('trimex_refresh', j.refresh_token);
+        setToken(j.access_token);
+        setShowLoginModal(false);
+        setLoginUser(''); setLoginPass('');
+        return true;
+      }
+      setLoginError(j.error || 'Invalid credentials');
+      return false;
+    } catch (e) {
+      setLoginError('Network error');
+      return false;
+    } finally { setLoginLoading(false); }
+  };
+
+  const doLogout = async () => {
+    const rt = localStorage.getItem('trimex_refresh');
+    try { await fetch('/backend/api/logout.php', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ refresh_token: rt }) }); } catch {}
+    localStorage.removeItem('trimex_token');
+    localStorage.removeItem('trimex_refresh');
+    setToken(null); setAdminUser(null);
+  };
+
   const [tenants, setTenants]     = useState(initialTenants);
   const [tab, setTab]             = useState("dashboard");
   const [search, setSearch]       = useState("");
@@ -215,6 +286,16 @@ export default function RentManagement() {
             <div style={{ background:"#1f0808", border:"1px solid #ef4444", borderRadius:8, padding:"6px 14px", color:"#ef4444", fontSize:11 }}>
               ✗ {arrearsCount} Arrears
             </div>
+          </div>
+          <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+            {adminUser ? (
+              <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                <div style={{ color:'#94a3b8', fontSize:12 }}>Admin: {adminUser.username}</div>
+                <button onClick={() => { doLogout(); addToast('Logged out', 'info'); }} style={{ ...S.btn('#ef4444'), padding:'6px 10px', fontSize:12 }}>Logout</button>
+              </div>
+            ) : (
+              <button onClick={() => setShowLoginModal(true)} style={{ ...S.btn('#3b82f6'), padding:'6px 10px', fontSize:12 }}>Admin Login</button>
+            )}
           </div>
         </div>
         {/* TABS */}
@@ -650,6 +731,30 @@ export default function RentManagement() {
               </div>
             </div>
             <button style={{ ...S.btn("#22c55e"), width:"100%", padding:"11px 0" }} onClick={() => setMsgModal(null)}>Close</button>
+          </div>
+        </div>
+      )}
+      {/* Admin Login Modal */}
+      {showLoginModal && (
+        <div style={S.overlay} onClick={() => setShowLoginModal(false)}>
+          <div style={S.modal} onClick={e => e.stopPropagation()}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
+              <div style={{ color:'#60a5fa', fontWeight:'bold', fontSize:16 }}>Admin Sign In</div>
+              <button onClick={() => setShowLoginModal(false)} style={{ background:'none', border:'none', color:'#64748b', cursor:'pointer', fontSize:20 }}>×</button>
+            </div>
+            <div style={{ marginBottom:10 }}>
+              <label style={S.label}>Username</label>
+              <input style={S.input} value={loginUser} onChange={e=>setLoginUser(e.target.value)} />
+            </div>
+            <div style={{ marginBottom:16 }}>
+              <label style={S.label}>Password</label>
+              <input style={S.input} type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)} />
+            </div>
+            {loginError && <div style={{ color:'#ef4444', marginBottom:10 }}>{loginError}</div>}
+            <div style={{ display:'flex', gap:10 }}>
+              <button style={{ ...S.btn('#3b82f6'), flex:1 }} onClick={async () => { const ok = await doLogin(loginUser, loginPass); if (ok) addToast('Admin signed in', 'success'); else addToast('Sign in failed', 'error'); }}>{loginLoading?'Signing...':'Sign in'}</button>
+              <button style={{ ...S.btn('#334155'), flex:1 }} onClick={() => setShowLoginModal(false)}>Cancel</button>
+            </div>
           </div>
         </div>
       )}
